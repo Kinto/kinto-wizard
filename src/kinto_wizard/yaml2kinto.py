@@ -4,7 +4,15 @@ import copy
 import json
 import os
 
-from .kinto2yaml import introspect_bucket, introspect_server, sorted_principals
+from kinto_http.exceptions import CollectionNotFound
+
+from .kinto2yaml import (
+    gather_dict,
+    introspect_bucket,
+    introspect_collection,
+    introspect_group,
+    sorted_principals,
+)
 from .logger import logger
 
 
@@ -33,6 +41,47 @@ def perms_changed(existing_perms, new_perms, user_id):
     return stripped_patched_perms != stripped_existing_perms
 
 
+async def _inspect_load_bucket(client, bid, config, cid, *, groups, collections, records):
+    """Fetch details only for resources targeted by the load."""
+    bucket = await introspect_bucket(client, bid, data=True, collections=False, groups=False)
+    if bucket is None:
+        return None
+
+    if groups and config.get("groups"):
+        bucket["groups"] = await gather_dict(
+            {
+                group["id"]: introspect_group(client, bid, group["id"], data=True)
+                for group in await client.get_groups(bucket=bid, _fields="id")
+                if group["id"] in config["groups"]
+            }
+        )
+
+    requested = config.get("collections", {})
+    if requested and (collections or records):
+
+        async def inspect(name):
+            try:
+                return await introspect_collection(
+                    client,
+                    bid,
+                    name,
+                    data=True,
+                    records=records and bool(requested[name].get("records")),
+                )
+            except CollectionNotFound:
+                # A selected collection may not exist yet, even when the bucket does.
+                return None
+
+        if cid:
+            names = [cid]
+        else:
+            names = [c["id"] for c in await client.get_collections(bucket=bid, _fields="id")]
+        bucket["collections"] = await gather_dict(
+            {name: inspect(name) for name in names if name in requested}
+        )
+    return bucket
+
+
 async def initialize_server(
     async_client,
     config,
@@ -51,26 +100,34 @@ async def initialize_server(
     logger.debug("Converting YAML config into a server batch.")
     bid = bucket
     cid = collection
-    # 1. Introspect current server state.
+    # 1. Only inspect resources that this load can change.
+    buckets = {
+        name: spec
+        for name, spec in config["buckets"].items()
+        if (not bid or name == bid) and (not cid or cid in spec.get("collections", {}))
+    }
     if not force or delete_missing_records:
-        current_server_status = await introspect_server(
-            async_client, bucket=bucket, collection=collection, data=True, records=True
-        )
-        existing_server_buckets = current_server_status["buckets"]
-        if cid:
-            # When a collection is specified, introspection omits the buckets groups,
-            # and the whole bucket if the collection does not exist yet.
-            for bucket_id in config["buckets"]:
-                if bid and bucket_id != bid:
-                    continue
-                bucket_info = await introspect_bucket(
-                    async_client, bucket_id, data=True, collections=False
+        # A direct read of a missing bucket can return 403. Keep the list lookup
+        # for unfiltered loads, but avoid visiting any unrelated buckets.
+        if bid:
+            names = [bid]
+        else:
+            names = [b["id"] for b in await async_client.get_buckets(_fields="id")]
+        existing_server_buckets = await gather_dict(
+            {
+                name: _inspect_load_bucket(
+                    async_client,
+                    name,
+                    buckets[name],
+                    cid,
+                    groups=load_groups,
+                    collections=load_collections,
+                    records=load_records,
                 )
-                if bucket_info is not None:
-                    existing_server_buckets[bucket_id] = {
-                        **bucket_info,
-                        **existing_server_buckets.get(bucket_id, {}),
-                    }
+                for name in names
+                if name in buckets
+            }
+        )
     else:
         # We don't need to load it because we will override it nevertheless.
         existing_server_buckets = {}
@@ -81,13 +138,8 @@ async def initialize_server(
     user_id = user_info.get("user", {"id": "system.Everyone"}).get("id")
 
     # 2. For each bucket
-    buckets = config["buckets"]
     with await async_client.batch() as batch:
         for bucket_id, bucket in buckets.items():
-            # Skip buckets that we don't want to import.
-            if bid and bucket_id != bid:
-                logger.debug("Skip bucket {}".format(bucket_id))
-                continue
             bucket_exists = bucket_id in existing_server_buckets
             bucket_data = bucket.get("data", {}) if load_data else {}
             bucket_permissions = (
@@ -210,9 +262,6 @@ async def initialize_server(
 
     with await async_client.batch() as batch:
         for bucket_id, bucket in buckets.items():
-            if bid and bucket_id != bid:
-                continue
-
             bucket_collections = bucket.get("collections", {})
             existing_bucket = existing_server_buckets.get(bucket_id, {})
             existing_bucket_collections = existing_bucket.get("collections", {})

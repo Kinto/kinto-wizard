@@ -7,10 +7,11 @@ import sys
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
+from unittest.mock import ANY, patch
 
 import pytest
 import requests
-from kinto_http import Client, exceptions
+from kinto_http import AsyncClient, Client, exceptions
 from ruamel.yaml import YAML
 
 from kinto_wizard.__main__ import main
@@ -557,6 +558,37 @@ class AttachmentsTest(FunctionalTest):
 
 
 class PartialLoadTest(FunctionalTest):
+    def test_load_reads_only_collections_in_the_file(self):
+        self.load(filename="tests/dumps/dump-full.yaml")
+        with patch.object(
+            AsyncClient, "get_records", autospec=True, side_effect=AsyncClient.get_records
+        ) as get_records:
+            self.load(filename="tests/dumps/dump-natim-toto.yaml")
+            get_records.assert_called_once_with(ANY, bucket="natim", collection="toto")
+
+    def test_load_metadata_does_not_read_records(self):
+        self.load(filename="tests/dumps/dump-full.yaml")
+        with patch.object(AsyncClient, "get_records", return_value=[]) as get_records:
+            self.load(filename="tests/dumps/dump-full.yaml", extra="--collections")
+            get_records.assert_not_called()
+
+    def test_load_records_skips_unrelated_buckets(self):
+        self.load(filename="tests/dumps/dump-full.yaml")
+        with patch.object(
+            AsyncClient, "get_bucket", autospec=True, side_effect=AsyncClient.get_bucket
+        ) as get_bucket:
+            self.load(
+                filename="tests/dumps/dump-natim-toto.yaml", collection="toto", extra="--records"
+            )
+            get_bucket.assert_called_once_with(ANY, id="natim")
+
+    def test_load_propagates_read_errors(self):
+        self.load(filename="tests/dumps/dump-natim-toto.yaml")
+        failure = exceptions.KintoException("could not read collection")
+        with patch.object(AsyncClient, "get_collection", side_effect=failure):
+            with pytest.raises(exceptions.KintoException, match="could not read collection"):
+                self.load(filename="tests/dumps/dump-natim-toto.yaml")
+
     def test_load_only_groups(self):
         self.load(filename="tests/dumps/dump-full.yaml", extra="--groups")
 
