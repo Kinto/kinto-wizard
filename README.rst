@@ -60,6 +60,11 @@ Dump
 The dump command also accepts these options:
 
 * ``--data`` - Include buckets, collections and groups data (attachments, schemas, display fields, uischema etc.).
+* ``--exclude-field FIELD`` - Omit a field from the top level of each bucket,
+  group, collection and record's ``data`` mapping. Repeat the option to omit
+  multiple fields. For example, ``--full --exclude-field id --exclude-field last_modified``
+  keeps the resource IDs used as YAML keys, permissions and nested fields
+  such as ``build.id``.
 * ``--permissions``: - Include objects permissions.
 * ``--collections`` - Include collections.
 * ``--groups`` - Include groups.

@@ -10,6 +10,16 @@ from .logger import logger
 MAX_PARALLEL_REQUESTS = 8
 
 
+def exclude_data_fields(resource, fields):
+    """Remove fields from the dump without descending into user-provided data."""
+    if "data" in resource:
+        for field in fields:
+            resource["data"].pop(field, None)
+    for key in ("buckets", "groups", "collections", "records"):
+        for child in resource.get(key, {}).values():
+            exclude_data_fields(child, fields)
+
+
 def sorted_principals(permissions):
     return {perm: sorted(principals) for perm, principals in sorted(permissions.items())}
 

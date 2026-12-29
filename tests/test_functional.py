@@ -136,6 +136,19 @@ class SimpleDump(FunctionalTest):
 class FullDump(FunctionalTest):
     file = os.getenv("FILE", "tests/kinto-full.yaml")
 
+    def test_exclude_data_fields(self):
+        self.load()
+        output = self.dump(extra="--exclude-field id --exclude-field last_modified")
+        bucket = YAML(typ="safe").load(output)["buckets"]["build-hub"]
+        assert bucket["data"] == {}
+        assert "write" in bucket["permissions"]
+        collection = bucket["collections"]["archives"]
+        assert collection["data"] == {"scan": "done"}
+        record = collection["records"]["0831d549-0a69-48dd-b240-feef94688d47"]
+        assert "id" not in record["data"]
+        assert "last_modified" not in record["data"]
+        assert record["data"]["build"]["id"] == "20170502100421"
+
     def test_round_trip(self):
         # Load some data
         cmd = "kinto-wizard {} --server={} --auth={}"

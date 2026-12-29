@@ -8,7 +8,7 @@ import sys
 from kinto_http import AsyncClient, cli_utils
 from ruamel.yaml import YAML
 
-from .kinto2yaml import introspect_server
+from .kinto2yaml import exclude_data_fields, introspect_server
 from .logger import logger
 from .validate import validate_export
 from .yaml2kinto import initialize_server
@@ -94,6 +94,12 @@ async def execute():
         help="Export buckets, collections and groups data",
         action="store_true",
         default=False,
+    )
+    subparser.add_argument(
+        "--exclude-field",
+        metavar="FIELD",
+        action="append",
+        help="Omit a top-level field from each resource's data. Repeat to omit multiple fields.",
     )
     subparser.add_argument(
         "--permissions",
@@ -189,6 +195,8 @@ async def execute():
             records=records,
             attachments=attachments,
         )
+        if args.exclude_field:
+            exclude_data_fields(result, args.exclude_field)
         yaml = YAML()
         yaml.default_flow_style = False
         yaml.dump(result, sys.stdout)
