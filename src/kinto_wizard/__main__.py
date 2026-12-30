@@ -30,6 +30,9 @@ async def execute():
     cli_utils.add_parser_options(subparser)
     subparser.add_argument(dest="filepath", help="YAML file")
     subparser.add_argument(
+        "--dest-bucket", help="Load only the bucket selected by --bucket under this new ID"
+    )
+    subparser.add_argument(
         "--force",
         help="Load the file using the CLIENT_WINS conflict resolution strategy",
         action="store_true",
@@ -228,10 +231,25 @@ async def execute():
         yaml = YAML(typ="safe")
         with open(args.filepath, "r") as f:
             config = yaml.load(f)
+        bucket = args.bucket
+        if args.dest_bucket is not None:
+            if not args.bucket or not args.dest_bucket:
+                parser.error("--dest-bucket requires a source --bucket and a destination ID")
+            if args.bucket not in config["buckets"]:
+                parser.error(f"Bucket {args.bucket!r} not found in {args.filepath}")
+            bucket = args.dest_bucket
+            source = config["buckets"][args.bucket]
+            # Full dumps also include the bucket ID in its data.
+            if "id" in source.get("data", {}):
+                source["data"]["id"] = bucket
+            config = {"buckets": {bucket: source}}
+            if bucket != args.bucket:
+                # Source timestamps are not valid preconditions in another bucket.
+                exclude_data_fields(config, ["last_modified"])
         await initialize_server(
             async_client,
             config,
-            bucket=args.bucket,
+            bucket=bucket,
             collection=args.collection,
             force=args.force,
             delete_missing_records=args.delete_records,

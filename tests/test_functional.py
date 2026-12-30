@@ -570,6 +570,27 @@ class AttachmentsTest(FunctionalTest):
 
 
 class PartialLoadTest(FunctionalTest):
+    def test_load_into_destination_bucket(self):
+        client = Client(server_url=self.server, auth=tuple(self.auth.split(":")))
+        client.create_bucket(id="preview", data={"existing": True})
+        for _ in range(2):
+            self.load(
+                filename="tests/dumps/dump-full.yaml",
+                bucket="natim",
+                extra="--dest-bucket preview",
+            )
+
+        assert [bucket["id"] for bucket in client.get_buckets()] == ["preview"]
+        assert client.get_bucket(id="preview")["data"]["existing"] is True
+        records = client.get_records(bucket="preview", collection="toto")
+        assert [record["id"] for record in records] == ["e2686bac-c45e-4144-9738-edfeb3d9da6d"]
+
+    def test_destination_requires_a_source_bucket(self):
+        for bucket in (None, "unknown"):
+            with pytest.raises(SystemExit) as error:
+                self.load(bucket=bucket, extra="--dest-bucket preview")
+            assert error.value.code == 2
+
     def test_load_only_groups(self):
         self.load(filename="tests/dumps/dump-full.yaml", extra="--groups")
 
