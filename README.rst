@@ -39,6 +39,11 @@ Load
 
 The load command also accepts these options:
 
+* ``--dest-bucket`` - Load the bucket selected by ``--bucket`` under a different
+  ID. For example, ``kinto-wizard load recipes.yaml --bucket chefclub --dest-bucket chefclub-preview``
+  reads only ``chefclub`` from the file and compares and writes against
+  ``chefclub-preview``. When changing buckets the loader ignores source
+  ``last_modified`` timestamps. References in permissions and record data are unchanged.
 * ``--data`` - Load data attributes.
 * ``--permissions``: - Load objects permissions.
 * ``--collections`` - Load collections.
